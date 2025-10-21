@@ -1,0 +1,880 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Maze Runner Game</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="game-container">
+        <h1>🎯 Maze Runner</h1>
+        
+        <div class="game-info">
+            <div>Score: <span id="score">100</span></div>
+            <div>Moves: <span id="moves">0</span></div>
+            <div>Time: <span id="time">02:00</span></div>
+        </div>
+
+        <div class="game-buttons">
+            <button id="startBtn" class="game-btn" onclick="startGame()">🚀 Start Game</button>
+            <button id="pauseBtn" class="game-btn pause" onclick="pauseGame()" disabled>⏸️ Pause</button>
+        </div>
+
+        <div class="controls">
+            Use <strong>Arrow Keys</strong> or <strong>Click</strong> to move the player
+        </div>
+
+        <div class="maze-container">
+            <div id="maze" class="maze"></div>
+        </div>
+
+        <div class="instructions">
+            <h3>🎮 How to Play</h3>
+            <ul>
+                <li>🎯 <strong>Goal:</strong> Guide the red player to the green goal</li>
+                <li>⬆️⬇️⬅️➡️ <strong>Arrow Keys:</strong> Move the player</li>
+                <li>🖱️ <strong>Mouse:</strong> Click on adjacent cells to move</li>
+                <li>🧱 <strong>Walls:</strong> Dark gray cells are impassable</li>
+                <li>🟡 <strong>Visited:</strong> Orange cells show your path</li>
+                <li>🔴 <strong>Dead Ends:</strong> Red cells are dead ends</li>
+                <li>🟢 <strong>Safe Zone:</strong> Green areas around start and goal - monsters can't spawn here</li>
+                <li>👹 <strong>Monsters:</strong> Fast red monsters that move constantly in all directions!</li>
+                <li>💯 <strong>Scoring:</strong> Start with 100 points, lose 10 points per monster hit</li>
+                <li>⏰ <strong>Time Limit:</strong> Complete the maze in 2 minutes</li>
+            </ul>
+        </div>
+    </div>
+
+    <div class="stars-container" id="starsContainer"></div>
+
+    <div class="win-message" id="winMessage">
+        <h2>🎉 Congratulations! 🎉</h2>
+        <p>You solved the maze!</p>
+        <p>Final Score: <span id="finalScore">100</span></p>
+        <p>Moves: <span id="finalMoves">0</span></p>
+        <p>Time: <span id="finalTime">00:00</span></p>
+        <button onclick="resetGame()">Play Again</button>
+    </div>
+
+    <div class="time-up-message" id="timeUpMessage">
+        <h2>⏰ Time's Up! ⏰</h2>
+        <p>You couldn't complete the maze in time!</p>
+        <p>Moves made: <span id="timeUpMoves">0</span></p>
+        <button onclick="resetGame()">Try Again</button>
+    </div>
+
+    <div class="game-over-message" id="gameOverMessage">
+        <h2>💀 Game Over! 💀</h2>
+        <p>Your score reached 0!</p>
+        <p>Final Score: <span id="gameOverScore">0</span></p>
+        <p>Moves made: <span id="gameOverMoves">0</span></p>
+        <p>Time survived: <span id="gameOverTime">00:00</span></p>
+        <button onclick="resetGame()">Try Again</button>
+    </div>
+
+    <script>
+        class MazeGame {
+            constructor() {
+                this.mazeSize = 15;
+                this.maze = [];
+                this.player = { x: 1, y: 1 };
+                this.goal = { x: this.mazeSize - 2, y: this.mazeSize - 2 };
+                this.monsters = [];
+                this.moves = 0;
+                this.score = 100;
+                this.startTime = Date.now();
+                this.gameWon = false;
+                this.gameOver = false;
+                this.gameStarted = false;
+                this.gamePaused = false;
+                this.timeLimit = 120; // 2 minutes in seconds
+                this.visited = new Set();
+                this.deadends = new Set();
+                this.timerInterval = null;
+                this.monsterInterval = null;
+                this.boundKeyHandler = null;
+                this.boundClickHandler = null;
+                
+                this.init();
+                this.setupEventListeners();
+                this.updateDisplay();
+                this.updateButtonStates();
+            }
+
+            init() {
+                // Reset all game state
+                this.moves = 0;
+                this.score = 100;
+                this.gameWon = false;
+                this.gameOver = false;
+                this.gameStarted = false;
+                this.gamePaused = false;
+                this.startTime = Date.now();
+                this.visited.clear();
+                this.deadends.clear();
+                this.monsters = [];
+                
+                // Generate new maze and monsters
+                this.generateMaze();
+                this.visited.add(`${this.player.x},${this.player.y}`);
+                this.initializeMonsters();
+            }
+
+            initializeMonsters() {
+                this.monsters = [];
+                // Create 3 monsters at valid positions
+                for (let i = 0; i < 3; i++) {
+                    let x, y;
+                    do {
+                        x = Math.floor(Math.random() * (this.mazeSize - 2)) + 1;
+                        y = Math.floor(Math.random() * (this.mazeSize - 2)) + 1;
+                    } while (
+                        this.maze[y][x] === 1 || 
+                        (x === this.player.x && y === this.player.y) ||
+                        (x === this.goal.x && y === this.goal.y) ||
+                        this.monsters.some(m => m.x === x && m.y === y) ||
+                        this.isOnStartingPath(x, y) || // Prevent spawning on starting path
+                        this.isNearGoal(x, y) || // Prevent spawning near goal
+                        this.isDeadEnd(x, y) || // Prevent spawning in dead ends
+                        !this.hasEscapeRoute(x, y) || // Ensure there's an escape route
+                        !this.isWidePath(x, y) // Ensure monster is in a wide path
+                    );
+                    
+                    this.monsters.push({
+                        x: x,
+                        y: y,
+                        direction: Math.floor(Math.random() * 4), // 0: right, 1: left, 2: down, 3: up
+                        lastMove: Date.now()
+                    });
+                }
+            }
+
+            isOnStartingPath(x, y) {
+                // Define the starting path - area around player start position
+                const startArea = 4; // 4x4 area around starting position
+                return Math.abs(x - this.player.x) <= startArea && 
+                       Math.abs(y - this.player.y) <= startArea;
+            }
+
+            isNearGoal(x, y) {
+                // Define the goal area - area around goal position
+                const goalArea = 4; // 4x4 area around goal position
+                return Math.abs(x - this.goal.x) <= goalArea && 
+                       Math.abs(y - this.goal.y) <= goalArea;
+            }
+
+            isDeadEnd(x, y) {
+                // Check if position is a dead end
+                const directions = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+                let accessiblePaths = 0;
+                
+                for (const [dx, dy] of directions) {
+                    const newX = x + dx;
+                    const newY = y + dy;
+                    
+                    if (newX >= 0 && newX < this.mazeSize && 
+                        newY >= 0 && newY < this.mazeSize && 
+                        this.maze[newY][newX] === 0) {
+                        accessiblePaths++;
+                    }
+                }
+                
+                return accessiblePaths <= 1; // Only one path = dead end
+            }
+
+            hasEscapeRoute(x, y) {
+                // Check if there's a way to escape from this position
+                const directions = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+                let escapeRoutes = 0;
+                
+                for (const [dx, dy] of directions) {
+                    const newX = x + dx;
+                    const newY = y + dy;
+                    
+                    if (newX >= 0 && newX < this.mazeSize && 
+                        newY >= 0 && newY < this.mazeSize && 
+                        this.maze[newY][newX] === 0 &&
+                        !this.isDeadEnd(newX, newY)) {
+                        escapeRoutes++;
+                    }
+                }
+                
+                return escapeRoutes >= 2; // At least 2 escape routes
+            }
+
+            isWidePath(x, y) {
+                // Check if position has at least 2 empty adjacent cells on either side
+                const horizontalDirections = [[-2, 0], [-1, 0], [1, 0], [2, 0]];
+                const verticalDirections = [[0, -2], [0, -1], [0, 1], [0, 2]];
+                
+                let horizontalSpace = 0;
+                let verticalSpace = 0;
+                
+                // Check horizontal space
+                for (const [dx, dy] of horizontalDirections) {
+                    const newX = x + dx;
+                    const newY = y + dy;
+                    
+                    if (newX >= 0 && newX < this.mazeSize && 
+                        newY >= 0 && newY < this.mazeSize && 
+                        this.maze[newY][newX] === 0) {
+                        horizontalSpace++;
+                    }
+                }
+                
+                // Check vertical space
+                for (const [dx, dy] of verticalDirections) {
+                    const newX = x + dx;
+                    const newY = y + dy;
+                    
+                    if (newX >= 0 && newX < this.mazeSize && 
+                        newY >= 0 && newY < this.mazeSize && 
+                        this.maze[newY][newX] === 0) {
+                        verticalSpace++;
+                    }
+                }
+                
+                // Position must have at least 2 empty cells in both directions
+                return horizontalSpace >= 2 && verticalSpace >= 2;
+            }
+
+            ensureMonsterDoesntBlockEscape(monster) {
+                // Check if monster is blocking the only escape route for the player
+                const playerDirections = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+                let playerEscapeRoutes = 0;
+                let blockedRoute = false;
+                
+                for (const [dx, dy] of playerDirections) {
+                    const newX = this.player.x + dx;
+                    const newY = this.player.y + dy;
+                    
+                    if (newX >= 0 && newX < this.mazeSize && 
+                        newY >= 0 && newY < this.mazeSize && 
+                        this.maze[newY][newX] === 0) {
+                        
+                        // Check if this route is blocked by a monster
+                        if (this.monsters.some(m => m.x === newX && m.y === newY)) {
+                            blockedRoute = true;
+                        } else {
+                            playerEscapeRoutes++;
+                        }
+                    }
+                }
+                
+                // If monster is blocking the only escape route, move it away
+                if (blockedRoute && playerEscapeRoutes === 0) {
+                    this.moveMonsterAwayFromPlayer(monster);
+                }
+            }
+
+            moveMonsterAwayFromPlayer(monster) {
+                // Move monster away from player to free up escape route
+                const dx = monster.x - this.player.x;
+                const dy = monster.y - this.player.y;
+                
+                // Try to move horizontally away from player
+                let newX = monster.x;
+                if (dx > 0) {
+                    newX = monster.x + 1; // Move further right
+                } else if (dx < 0) {
+                    newX = monster.x - 1; // Move further left
+                }
+                
+                // If horizontal move isn't possible, try vertical
+                if (!this.isValidMonsterMove(newX, monster.y)) {
+                    let newY = monster.y;
+                    if (dy > 0) {
+                        newY = monster.y + 1; // Move further down
+                    } else if (dy < 0) {
+                        newY = monster.y - 1; // Move further up
+                    }
+                    
+                    if (this.isValidMonsterMove(monster.x, newY)) {
+                        monster.y = newY;
+                    }
+                } else {
+                    monster.x = newX;
+                }
+            }
+
+            forceMonsterMovement(monster) {
+                // Force monster to move if it's stuck
+                const directions = [[1, 0], [-1, 0], [0, 1], [0, -1]]; // all directions
+                const shuffled = [...directions].sort(() => Math.random() - 0.5);
+                
+                for (const [dx, dy] of shuffled) {
+                    const newX = monster.x + dx;
+                    const newY = monster.y + dy;
+                    
+                    if (this.isValidMonsterMove(newX, newY)) {
+                        monster.x = newX;
+                        monster.y = newY;
+                        break;
+                    }
+                }
+            }
+
+            generateMaze() {
+                // Initialize maze with walls
+                for (let y = 0; y < this.mazeSize; y++) {
+                    this.maze[y] = [];
+                    for (let x = 0; x < this.mazeSize; x++) {
+                        this.maze[y][x] = 1; // Wall
+                    }
+                }
+
+                // Use recursive backtracking to generate maze
+                this.carvePath(1, 1);
+                
+                // Ensure start and goal are accessible
+                this.maze[1][1] = 0;
+                this.maze[this.goal.y][this.goal.x] = 0;
+                
+                // Ensure path to goal
+                this.ensurePathToGoal();
+            }
+
+            carvePath(x, y) {
+                this.maze[y][x] = 0;
+                
+                const directions = [
+                    [0, -2], [2, 0], [0, 2], [-2, 0]
+                ];
+                
+                // Shuffle directions
+                for (let i = directions.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [directions[i], directions[j]] = [directions[j], directions[i]];
+                }
+                
+                for (const [dx, dy] of directions) {
+                    const newX = x + dx;
+                    const newY = y + dy;
+                    
+                    if (newX > 0 && newX < this.mazeSize - 1 && 
+                        newY > 0 && newY < this.mazeSize - 1 && 
+                        this.maze[newY][newX] === 1) {
+                        
+                        this.maze[y + dy/2][x + dx/2] = 0;
+                        this.carvePath(newX, newY);
+                    }
+                }
+            }
+
+            ensurePathToGoal() {
+                // Simple path finding to ensure goal is reachable
+                const queue = [{ x: 1, y: 1, path: [] }];
+                const visited = new Set();
+                
+                while (queue.length > 0) {
+                    const current = queue.shift();
+                    const key = `${current.x},${current.y}`;
+                    
+                    if (visited.has(key)) continue;
+                    visited.add(key);
+                    
+                    if (current.x === this.goal.x && current.y === this.goal.y) {
+                        // Mark path as accessible
+                        for (const pos of current.path) {
+                            this.maze[pos.y][pos.x] = 0;
+                        }
+                        break;
+                    }
+                    
+                    const directions = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+                    for (const [dx, dy] of directions) {
+                        const newX = current.x + dx;
+                        const newY = current.y + dy;
+                        
+                        if (newX >= 0 && newX < this.mazeSize && 
+                            newY >= 0 && newY < this.mazeSize && 
+                            this.maze[newY][newX] === 0) {
+                            
+                            const newPath = [...current.path, { x: newX, y: newY }];
+                            queue.push({ x: newX, y: newY, path: newPath });
+                        }
+                    }
+                }
+            }
+
+            setupEventListeners() {
+                // Store bound references so we can remove them later
+                this.boundKeyHandler = (e) => this.handleKeyPress(e);
+                this.boundClickHandler = (e) => this.handleClick(e);
+                
+                document.addEventListener('keydown', this.boundKeyHandler);
+                document.getElementById('maze').addEventListener('click', this.boundClickHandler);
+            }
+
+            updateButtonStates() {
+                const startBtn = document.getElementById('startBtn');
+                const pauseBtn = document.getElementById('pauseBtn');
+                
+                if (this.gameStarted && !this.gamePaused) {
+                    startBtn.disabled = true;
+                    pauseBtn.disabled = false;
+                    pauseBtn.textContent = '⏸️ Pause';
+                } else if (this.gameStarted && this.gamePaused) {
+                    startBtn.disabled = true;
+                    pauseBtn.disabled = false;
+                    pauseBtn.textContent = '▶️ Resume';
+                } else {
+                    startBtn.disabled = false;
+                    pauseBtn.disabled = true;
+                    pauseBtn.textContent = '⏸️ Pause';
+                }
+            }
+
+            handleKeyPress(e) {
+                if (this.gameWon || !this.gameStarted || this.gamePaused) return;
+                
+                let newX = this.player.x;
+                let newY = this.player.y;
+                
+                switch(e.key) {
+                    case 'ArrowUp':
+                        newY--;
+                        break;
+                    case 'ArrowDown':
+                        newY++;
+                        break;
+                    case 'ArrowLeft':
+                        newX--;
+                        break;
+                    case 'ArrowRight':
+                        newX++;
+                        break;
+                    default:
+                        return;
+                }
+                
+                e.preventDefault();
+                this.movePlayer(newX, newY);
+            }
+
+            handleClick(e) {
+                if (this.gameWon || !this.gameStarted || this.gamePaused) return;
+                
+                const cell = e.target;
+                if (!cell.classList.contains('cell')) return;
+                
+                const rect = cell.getBoundingClientRect();
+                const x = Math.floor((e.clientX - rect.left) / 30);
+                const y = Math.floor((e.clientY - rect.top) / 30);
+                
+                // Check if clicked cell is adjacent to player
+                const dx = Math.abs(x - this.player.x);
+                const dy = Math.abs(y - this.player.y);
+                
+                if ((dx === 1 && dy === 0) || (dx === 0 && dy === 1)) {
+                    this.movePlayer(x, y);
+                }
+            }
+
+            movePlayer(newX, newY) {
+                if (newX < 0 || newX >= this.mazeSize || 
+                    newY < 0 || newY >= this.mazeSize || 
+                    this.maze[newY][newX] === 1) {
+                    return;
+                }
+                
+                this.player.x = newX;
+                this.player.y = newY;
+                this.moves++;
+                this.visited.add(`${newX},${newY}`);
+                
+                // Check if this is a dead end
+                this.checkDeadEnd(newX, newY);
+                
+                // Check for monster collision after moving
+                this.checkMonsterCollision();
+                
+                this.updateDisplay();
+                
+                if (newX === this.goal.x && newY === this.goal.y) {
+                    this.gameWon = true;
+                    if (this.timerInterval) {
+                        clearInterval(this.timerInterval);
+                    }
+                    if (this.monsterInterval) {
+                        clearInterval(this.monsterInterval);
+                    }
+                    this.createStarsEffect();
+                    this.showWinMessage();
+                }
+            }
+
+            updateDisplay() {
+                const mazeElement = document.getElementById('maze');
+                mazeElement.innerHTML = '';
+                mazeElement.style.gridTemplateColumns = `repeat(${this.mazeSize}, 30px)`;
+                
+                for (let y = 0; y < this.mazeSize; y++) {
+                    for (let x = 0; x < this.mazeSize; x++) {
+                        const cell = document.createElement('div');
+                        cell.className = 'cell';
+                        
+                        if (this.maze[y][x] === 1) {
+                            cell.classList.add('wall');
+                        } else if (x === this.player.x && y === this.player.y) {
+                            cell.classList.add('player');
+                            cell.textContent = '🎯';
+                        } else if (x === this.goal.x && y === this.goal.y) {
+                            cell.classList.add('goal');
+                            cell.textContent = '🏁';
+                        } else if (this.monsters.some(m => m.x === x && m.y === y)) {
+                            cell.classList.add('monster');
+                        } else if (this.deadends.has(`${x},${y}`)) {
+                            cell.classList.add('deadend');
+                        } else if (this.visited.has(`${x},${y}`)) {
+                            cell.classList.add('visited');
+                        } else if (this.isOnStartingPath(x, y)) {
+                            cell.classList.add('safe-zone');
+                        } else if (this.isNearGoal(x, y)) {
+                            cell.classList.add('safe-zone');
+                        } else {
+                            cell.classList.add('path');
+                        }
+                        
+                        mazeElement.appendChild(cell);
+                    }
+                }
+                
+                // Update all game info displays
+                document.getElementById('moves').textContent = this.moves;
+                document.getElementById('score').textContent = this.score;
+                document.getElementById('time').textContent = '02:00';
+            }
+
+            startTimer() {
+                this.timerInterval = setInterval(() => {
+                    if (!this.gameWon && this.gameStarted && !this.gamePaused) {
+                        const elapsed = Math.floor((Date.now() - this.startTime) / 1000);
+                        const remaining = this.timeLimit - elapsed;
+                        
+                        if (remaining <= 0) {
+                            this.timeUp();
+                            return;
+                        }
+                        
+                        const minutes = Math.floor(remaining / 60);
+                        const seconds = remaining % 60;
+                        document.getElementById('time').textContent = 
+                            `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+                    }
+                }, 1000);
+            }
+
+            startGame() {
+                this.gameStarted = true;
+                this.startTime = Date.now();
+                this.startTimer();
+                this.startMonsterMovement();
+                this.updateButtonStates();
+            }
+
+            startMonsterMovement() {
+                this.monsterInterval = setInterval(() => {
+                    if (this.gameStarted && !this.gamePaused && !this.gameWon && !this.gameOver) {
+                        this.moveMonsters();
+                        this.checkMonsterCollision();
+                    }
+                }, 150); // Monsters move every 150ms (very fast movement)
+            }
+
+            moveMonsters() {
+                this.monsters.forEach(monster => {
+                    // Monsters always move - no staying still
+                    if (Math.random() < 0.7) {
+                        this.moveMonsterTowardsPlayer(monster);
+                    } else {
+                        this.moveMonsterRandomly(monster);
+                    }
+                    
+                    // Ensure monster doesn't block the only escape route
+                    this.ensureMonsterDoesntBlockEscape(monster);
+                });
+                this.updateDisplay();
+            }
+
+            moveMonsterTowardsPlayer(monster) {
+                const dx = this.player.x - monster.x;
+                const dy = this.player.y - monster.y;
+                
+                // Monsters can move in both horizontal and vertical directions
+                let newX = monster.x;
+                let newY = monster.y;
+                
+                // Choose direction based on which distance is greater
+                if (Math.abs(dx) > Math.abs(dy)) {
+                    // Move horizontally towards player
+                    if (dx > 0) {
+                        newX = monster.x + 1; // Move right
+                    } else if (dx < 0) {
+                        newX = monster.x - 1; // Move left
+                    }
+                } else {
+                    // Move vertically towards player
+                    if (dy > 0) {
+                        newY = monster.y + 1; // Move down
+                    } else if (dy < 0) {
+                        newY = monster.y - 1; // Move up
+                    }
+                }
+                
+                // Check if the move is valid
+                if (this.isValidMonsterMove(newX, newY)) {
+                    monster.x = newX;
+                    monster.y = newY;
+                } else {
+                    // If can't move in chosen direction, try random direction
+                    this.moveMonsterRandomly(monster);
+                }
+                
+                // Ensure monster actually moved
+                if (newX === monster.x && newY === monster.y) {
+                    this.forceMonsterMovement(monster);
+                }
+            }
+
+            moveMonsterRandomly(monster) {
+                // Monsters can move in all directions
+                const directions = [
+                    [1, 0], [-1, 0], [0, 1], [0, -1] // right, left, down, up
+                ];
+                
+                // Try current direction first
+                let newX = monster.x + directions[monster.direction % 4][0];
+                let newY = monster.y + directions[monster.direction % 4][1];
+                
+                if (!this.isValidMonsterMove(newX, newY)) {
+                    // Try other directions
+                    const shuffled = [...directions].sort(() => Math.random() - 0.5);
+                    for (const [dx, dy] of shuffled) {
+                        newX = monster.x + dx;
+                        newY = monster.y + dy;
+                        if (this.isValidMonsterMove(newX, newY)) {
+                            monster.direction = directions.indexOf([dx, dy]);
+                            break;
+                        }
+                    }
+                }
+                
+                if (this.isValidMonsterMove(newX, newY)) {
+                    monster.x = newX;
+                    monster.y = newY;
+                }
+            }
+
+            isValidMonsterMove(x, y) {
+                return x >= 0 && x < this.mazeSize && 
+                       y >= 0 && y < this.mazeSize && 
+                       this.maze[y][x] === 0 &&
+                       !(x === this.player.x && y === this.player.y) &&
+                       !(x === this.goal.x && y === this.goal.y) &&
+                       !this.monsters.some(m => m.x === x && m.y === y);
+            }
+
+            checkMonsterCollision() {
+                this.monsters.forEach(monster => {
+                    if (monster.x === this.player.x && monster.y === this.player.y) {
+                        // Deduct 10 points for hitting a monster
+                        this.score = Math.max(0, this.score - 10);
+                        
+                        // Check if score reaches 0
+                        if (this.score <= 0) {
+                            this.gameOver = true;
+                            this.gameWon = false;
+                            if (this.timerInterval) {
+                                clearInterval(this.timerInterval);
+                            }
+                            if (this.monsterInterval) {
+                                clearInterval(this.monsterInterval);
+                            }
+                            this.showGameOverMessage();
+                        } else {
+                            // Move player back to previous position if possible
+                            this.movePlayerBack();
+                            // Update display to show new score
+                            this.updateDisplay();
+                        }
+                    }
+                });
+            }
+
+            movePlayerBack() {
+                // Try to move player back to a safe position
+                const directions = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+                const shuffled = [...directions].sort(() => Math.random() - 0.5);
+                
+                for (const [dx, dy] of shuffled) {
+                    const newX = this.player.x + dx;
+                    const newY = this.player.y + dy;
+                    
+                    if (newX >= 0 && newX < this.mazeSize && 
+                        newY >= 0 && newY < this.mazeSize && 
+                        this.maze[newY][newX] === 0 &&
+                        !this.monsters.some(m => m.x === newX && m.y === newY)) {
+                        
+                        this.player.x = newX;
+                        this.player.y = newY;
+                        break;
+                    }
+                }
+            }
+
+            pauseGame() {
+                if (this.gamePaused) {
+                    // Resume game
+                    this.gamePaused = false;
+                    this.startTime = Date.now() - (this.timeLimit - parseInt(document.getElementById('time').textContent.split(':')[0]) * 60 - parseInt(document.getElementById('time').textContent.split(':')[1])) * 1000;
+                } else {
+                    // Pause game
+                    this.gamePaused = true;
+                }
+                this.updateButtonStates();
+            }
+
+            showGameOverMessage() {
+                document.getElementById('gameOverScore').textContent = this.score;
+                document.getElementById('gameOverMoves').textContent = this.moves;
+                document.getElementById('gameOverTime').textContent = document.getElementById('time').textContent;
+                document.getElementById('gameOverMessage').style.display = 'block';
+            }
+
+            cleanup() {
+                // Clear all intervals
+                if (this.timerInterval) {
+                    clearInterval(this.timerInterval);
+                    this.timerInterval = null;
+                }
+                if (this.monsterInterval) {
+                    clearInterval(this.monsterInterval);
+                    this.monsterInterval = null;
+                }
+                
+                // Reset all game state
+                this.gameWon = false;
+                this.gameOver = false;
+                this.gameStarted = false;
+                this.gamePaused = false;
+                this.moves = 0;
+                this.score = 100;
+                this.visited.clear();
+                this.deadends.clear();
+                this.monsters = [];
+                
+                // Remove event listeners
+                document.removeEventListener('keydown', this.boundKeyHandler);
+                document.getElementById('maze').removeEventListener('click', this.boundClickHandler);
+            }
+
+            timeUp() {
+                this.gameWon = true;
+                document.getElementById('timeUpMoves').textContent = this.moves;
+                document.getElementById('timeUpMessage').style.display = 'block';
+                if (this.timerInterval) {
+                    clearInterval(this.timerInterval);
+                }
+            }
+
+            checkDeadEnd(x, y) {
+                const directions = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+                let accessiblePaths = 0;
+                
+                for (const [dx, dy] of directions) {
+                    const newX = x + dx;
+                    const newY = y + dy;
+                    
+                    if (newX >= 0 && newX < this.mazeSize && 
+                        newY >= 0 && newY < this.mazeSize && 
+                        this.maze[newY][newX] === 0) {
+                        accessiblePaths++;
+                    }
+                }
+                
+                // If only one path (the one we came from), it's a dead end
+                if (accessiblePaths <= 1) {
+                    this.deadends.add(`${x},${y}`);
+                }
+            }
+
+            createStarsEffect() {
+                const starsContainer = document.getElementById('starsContainer');
+                starsContainer.innerHTML = '';
+                
+                // Create falling stars
+                for (let i = 0; i < 30; i++) {
+                    setTimeout(() => {
+                        const star = document.createElement('div');
+                        star.className = 'star';
+                        star.style.left = Math.random() * 100 + '%';
+                        star.style.animationDelay = Math.random() * 2 + 's';
+                        starsContainer.appendChild(star);
+                        
+                        // Remove star after animation
+                        setTimeout(() => {
+                            if (star.parentNode) {
+                                star.parentNode.removeChild(star);
+                            }
+                        }, 3000);
+                    }, i * 100);
+                }
+                
+                // Create glitter effect around the goal
+                for (let i = 0; i < 20; i++) {
+                    setTimeout(() => {
+                        const glitter = document.createElement('div');
+                        glitter.className = 'glitter';
+                        glitter.style.left = (this.goal.x * 30 + 15) + 'px';
+                        glitter.style.top = (this.goal.y * 30 + 15) + 'px';
+                        glitter.style.transform = `translate(${(Math.random() - 0.5) * 100}px, ${(Math.random() - 0.5) * 100}px)`;
+                        starsContainer.appendChild(glitter);
+                        
+                        // Remove glitter after animation
+                        setTimeout(() => {
+                            if (glitter.parentNode) {
+                                glitter.parentNode.removeChild(glitter);
+                            }
+                        }, 2000);
+                    }, i * 50);
+                }
+            }
+
+            showWinMessage() {
+                document.getElementById('finalScore').textContent = this.score;
+                document.getElementById('finalMoves').textContent = this.moves;
+                document.getElementById('finalTime').textContent = document.getElementById('time').textContent;
+                document.getElementById('winMessage').style.display = 'block';
+            }
+        }
+
+        function startGame() {
+            game.startGame();
+        }
+
+        function pauseGame() {
+            game.pauseGame();
+        }
+
+        function resetGame() {
+            // Hide all popup messages
+            document.getElementById('winMessage').style.display = 'none';
+            document.getElementById('timeUpMessage').style.display = 'none';
+            document.getElementById('gameOverMessage').style.display = 'none';
+            document.getElementById('starsContainer').innerHTML = '';
+            
+            // Clean up the old game instance completely
+            if (game) {
+                game.cleanup();
+            }
+            
+            // Create a completely new game instance
+            game = new MazeGame();
+        }
+
+        let game = new MazeGame();
+    </script>
+</body>
+</html>
